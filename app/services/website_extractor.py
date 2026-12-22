@@ -1,5 +1,5 @@
 import re
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin, urlparse, urlsplit
 
 import httpx
 from bs4 import BeautifulSoup
@@ -21,6 +21,39 @@ EMAIL_PATTERN = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
 PHONE_PATTERN = re.compile(r"\+?\d[\d\s()./-]{6,}\d")
 
 MAX_EXTRA_PAGES = 3
+
+
+BOOKING_URL_KEYWORDS = {
+    "booking",
+    "reservation",
+    "reserve",
+    "book-now",
+    "booknow",
+    "make-reservation",
+    "online-booking",
+}
+
+BOOKING_LABEL_KEYWORDS = {
+    "book now",
+    "book a room",
+    "make a reservation",
+    "check availability",
+    "reserve a room",
+    "online booking",
+}
+
+
+def is_booking_url(url: str, label: str = "") -> bool:
+    parsed = urlparse(url.lower())
+
+    searchable_url = f"{parsed.path} {parsed.query}".replace("_", "-")
+    searchable_label = label.lower().strip()
+
+    url_match = any(keyword in searchable_url for keyword in BOOKING_URL_KEYWORDS)
+
+    label_match = any(keyword in searchable_label for keyword in BOOKING_LABEL_KEYWORDS)
+
+    return url_match or label_match
 
 
 def normalize_url(url: str) -> str:
@@ -66,28 +99,45 @@ def extract_page_data(
         absolute_url = urljoin(page_url, href)
         links.add(absolute_url)
 
-        searchable = f"{href} {label}".lower()
-
-        if any(word in searchable for word in BOOKING_KEYWORDS):
+        if is_booking_url(absolute_url, label):
             booking_urls.add(absolute_url)
 
+        searchable = f"{href} {label}".lower()
         if any(word in searchable for word in CONTACT_KEYWORDS):
             contact_urls.add(absolute_url)
 
     forms = []
 
     for form in soup.find_all("form"):
-        fields = [
-            field.get("name")
-            for field in form.find_all(["input", "select", "textarea"])
-            if field.get("name")
+        fields = []
+
+        for field in form.find_all(["input", "select", "textarea"]):
+            field_data = {
+                "name": field.get("name"),
+                "type": field.get("type"),
+                "placeholder": field.get("placeholder"),
+            }
+
+            if any(field_data.values()):
+                fields.append(field_data)
+
+        submit_buttons = [
+            button.get_text(" ", strip=True) or button.get("value", "")
+            for button in form.find_all(
+                ["button", "input"],
+                attrs={"type": ["submit", "button"]},
+            )
         ]
+
+        labels = [label.get_text(" ", strip=True) for label in form.find_all("label")]
 
         forms.append(
             {
                 "action": urljoin(page_url, form.get("action") or page_url),
                 "method": (form.get("method") or "get").lower(),
                 "fields": fields,
+                "submit_buttons": submit_buttons,
+                "labels": labels,
             }
         )
 
