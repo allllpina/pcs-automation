@@ -172,6 +172,7 @@ def extract_website(website_url: str) -> dict:
         "phones": set(),
         "booking_urls": set(),
         "contact_urls": set(),
+        "links": set(),
         "forms": [],
     }
 
@@ -181,46 +182,38 @@ def extract_website(website_url: str) -> dict:
         headers={"User-Agent": "LeadDiscoveryBot/1.0"},
     ) as client:
         response = client.get(website_url)
-
         result["final_url"] = str(response.url)
 
-        if response.status_code >= 400:
+        if response.status_code >= 400 or "text/html" not in response.headers.get(
+            "content-type", ""
+        ):
             return {
                 **result,
                 "emails": [],
                 "phones": [],
                 "booking_urls": [],
                 "contact_urls": [],
+                "links": [],
                 "forms": [],
                 "http_status": response.status_code,
             }
 
-        if "text/html" not in response.headers.get("content-type", ""):
-            return {
-                **result,
-                "emails": [],
-                "phones": [],
-                "booking_urls": [],
-                "contact_urls": [],
-                "forms": [],
-                "http_status": response.status_code,
-            }
-
-        homepage_data = extract_page_data(
-            response.text,
-            str(response.url),
-        )
-
+        homepage_data = extract_page_data(response.text, str(response.url))
         result["pages"].append(
             {
                 "url": str(response.url),
                 "title": homepage_data["title"],
                 "http_status": response.status_code,
                 "text": homepage_data["text"],
+                "links": sorted(homepage_data["links"]),
+                "booking_urls": sorted(homepage_data["booking_urls"]),
+                "contact_urls": sorted(homepage_data["contact_urls"]),
+                "emails": sorted(homepage_data["emails"]),
+                "phones": sorted(homepage_data["phones"]),
             }
         )
 
-        for key in ("emails", "phones", "booking_urls", "contact_urls"):
+        for key in ("emails", "phones", "booking_urls", "contact_urls", "links"):
             result[key].update(homepage_data[key])
 
         result["forms"].extend(homepage_data["forms"])
@@ -228,7 +221,6 @@ def extract_website(website_url: str) -> dict:
         candidate_urls = set(homepage_data["contact_urls"]) | set(
             homepage_data["booking_urls"]
         )
-
         visited = {str(response.url)}
 
         for page_url in candidate_urls:
@@ -236,35 +228,33 @@ def extract_website(website_url: str) -> dict:
                 break
 
             parsed_page = urlsplit(page_url)
-
-            if parsed_page.netloc.lower() != base_domain:
-                continue
-
-            if page_url in visited:
+            if parsed_page.netloc.lower() != base_domain or page_url in visited:
                 continue
 
             visited.add(page_url)
 
             try:
                 page_response = client.get(page_url)
-
-                if page_response.status_code >= 400:
-                    continue
-
-                if "text/html" not in page_response.headers.get("content-type", ""):
+                if (
+                    page_response.status_code >= 400
+                    or "text/html" not in page_response.headers.get("content-type", "")
+                ):
                     continue
 
                 page_data = extract_page_data(
-                    page_response.text,
-                    str(page_response.url),
+                    page_response.text, str(page_response.url)
                 )
-
                 result["pages"].append(
                     {
                         "url": str(page_response.url),
                         "title": page_data["title"],
                         "http_status": page_response.status_code,
                         "text": page_data["text"],
+                        "links": sorted(page_data["links"]),
+                        "booking_urls": sorted(page_data["booking_urls"]),
+                        "contact_urls": sorted(page_data["contact_urls"]),
+                        "emails": sorted(page_data["emails"]),
+                        "phones": sorted(page_data["phones"]),
                     }
                 )
 
@@ -273,6 +263,7 @@ def extract_website(website_url: str) -> dict:
                     "phones",
                     "booking_urls",
                     "contact_urls",
+                    "links",
                 ):
                     result[key].update(page_data[key])
 
@@ -283,12 +274,7 @@ def extract_website(website_url: str) -> dict:
 
     result["http_status"] = response.status_code
 
-    for key in (
-        "emails",
-        "phones",
-        "booking_urls",
-        "contact_urls",
-    ):
+    for key in ("emails", "phones", "booking_urls", "contact_urls", "links"):
         result[key] = sorted(result[key])
 
     return result

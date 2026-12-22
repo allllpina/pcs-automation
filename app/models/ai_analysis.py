@@ -43,11 +43,14 @@ class DigitalGapType(StrEnum):
     UNCLEAR_BOOKING_PROCESS = "unclear_booking_process"
 
 
+# Final, backend-resolved evidence reference.
 class EvidenceReference(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    evidence_id: str
     page_url: str
     evidence_type: EvidenceType
+
     excerpt: str | None = Field(default=None, max_length=500)
     observed_value: str | None = Field(default=None, max_length=500)
     form_index: int | None = Field(default=None, ge=0)
@@ -59,7 +62,7 @@ class FormAssessment(BaseModel):
     form_index: int = Field(ge=0)
     classification: FormType
     explanation: str = Field(min_length=1, max_length=500)
-    evidence: list[EvidenceReference] = Field(default_factory=list)
+    evidence: list[EvidenceReference] = Field(min_length=1)
 
 
 class DigitalGap(BaseModel):
@@ -68,7 +71,7 @@ class DigitalGap(BaseModel):
     gap_type: DigitalGapType
     description: str = Field(min_length=1, max_length=500)
     confidence: float = Field(ge=0.0, le=1.0)
-    evidence: list[EvidenceReference] = Field(default_factory=list)
+    evidence: list[EvidenceReference] = Field(min_length=1)
 
 
 class AIAnalysis(BaseModel):
@@ -87,3 +90,43 @@ class AIAnalysis(BaseModel):
 
     uncertainty_reasons: list[str] = Field(default_factory=list)
     evidence: list[EvidenceReference] = Field(default_factory=list)
+
+
+# These models are used only for the LLM response.
+# The backend resolves evidence_ids into EvidenceReference objects.
+
+
+class FormAssessmentDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    form_index: int = Field(ge=0)
+    classification: FormType
+    explanation: str = Field(min_length=1, max_length=500)
+    evidence_ids: list[str] = Field(min_length=1)
+
+
+class DigitalGapDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    gap_type: DigitalGapType
+    description: str = Field(min_length=1, max_length=500)
+    confidence: float = Field(ge=0.0, le=1.0)
+    evidence_ids: list[str] = Field(min_length=1)
+
+
+class AIAnalysisDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    business_fit: BusinessFit
+    fit_explanation: str = Field(min_length=1, max_length=1000)
+
+    booking_status: BookingStatus
+    form_assessments: list[FormAssessmentDraft] = Field(default_factory=list)
+
+    digital_gaps: list[DigitalGapDraft] = Field(default_factory=list)
+
+    summary: str = Field(min_length=1, max_length=1500)
+    confidence: float = Field(ge=0.0, le=1.0)
+
+    uncertainty_reasons: list[str] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(default_factory=list)
