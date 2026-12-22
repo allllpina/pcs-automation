@@ -8,6 +8,7 @@ dependencies = [
     "beautifulsoup4>=4.15.0",
     "httpx>=0.29.0",
     "langchain-google-genai>=4.6.1",
+    "langchain-groq>=1.2.1",
     "psycopg[binary]>=3.3.10",
     "pydantic==2.14.4",
     "pydantic-settings==2.10.1",

@@ -41,5 +41,20 @@ class DatabaseSettings(BaseSettings):
     )
 
 
+class AISettings(BaseSettings):
+    groq_api_key: SecretStr
+    groq_model: str = "openai/gpt-oss-120b"
+
+    model_config = SettingsConfigDict(
+        env_file=BASE_DIR / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+
 def get_database_settings() -> DatabaseSettings:
     return DatabaseSettings()
+
+
+def get_ai_settings() -> AISettings:
+    return AISettings()
