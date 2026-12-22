@@ -4,6 +4,8 @@ from urllib.parse import urljoin, urlparse, urlsplit
 import httpx
 from bs4 import BeautifulSoup
 
+MAX_PAGE_TEXT_CHARS = 5000
+
 CONTACT_KEYWORDS = ("contact", "contacts", "about", "impressum", "kontakt")
 
 BOOKING_KEYWORDS = (
@@ -76,6 +78,8 @@ def extract_page_data(
 
     title = soup.title.get_text(strip=True) if soup.title else None
     text = soup.get_text(" ", strip=True)
+    text = re.sub(r"\s+", " ", text).strip()
+    text = text[:MAX_PAGE_TEXT_CHARS]
 
     emails = set(EMAIL_PATTERN.findall(text))
     phones = set(PHONE_PATTERN.findall(text))
@@ -133,6 +137,7 @@ def extract_page_data(
 
         forms.append(
             {
+                "page_url": page_url,
                 "action": urljoin(page_url, form.get("action") or page_url),
                 "method": (form.get("method") or "get").lower(),
                 "fields": fields,
@@ -143,6 +148,7 @@ def extract_page_data(
 
     return {
         "title": title,
+        "text": text,
         "emails": list(emails),
         "phones": list(phones),
         "booking_urls": list(booking_urls),
@@ -210,6 +216,7 @@ def extract_website(website_url: str) -> dict:
                 "url": str(response.url),
                 "title": homepage_data["title"],
                 "http_status": response.status_code,
+                "text": homepage_data["text"],
             }
         )
 
@@ -257,6 +264,7 @@ def extract_website(website_url: str) -> dict:
                         "url": str(page_response.url),
                         "title": page_data["title"],
                         "http_status": page_response.status_code,
+                        "text": page_data["text"],
                     }
                 )
 
