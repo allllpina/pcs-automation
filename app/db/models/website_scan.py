@@ -2,6 +2,7 @@ from datetime import datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import DateTime, ForeignKey, String, Text, func
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -19,6 +20,8 @@ class WebsiteScan(Base):
     )
 
     website_url: Mapped[str] = mapped_column(String(2048), nullable=False)
+
+    extracted_data: Mapped[dict | None] = mapped_column(JSONB)
 
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending")
 
