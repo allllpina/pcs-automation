@@ -10,9 +10,7 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql
 
 volumes:
   postgres_data:
-    external: true
-    name: e2f58419bccda19074d2fda8ed000d325c68475c8cf2bec00b506b5093219215
