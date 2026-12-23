@@ -1,7 +1,12 @@
+import time
+
 import httpx
 
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+OVERPASS_MAX_ATTEMPTS = 3
+OVERPASS_RETRY_DELAYS = (2.0, 5.0)
+RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 
 HEADERS = {"User-Agent": "autonomous-lead-discovery/0.1"}
 
@@ -55,10 +60,31 @@ def discover_bansko() -> list[dict]:
         out center tags;
         """
 
-        response = client.post(
-            OVERPASS_URL,
-            data={"data": query},
-        )
-        response.raise_for_status()
+        for attempt in range(1, OVERPASS_MAX_ATTEMPTS + 1):
+            try:
+                response = client.post(
+                    OVERPASS_URL,
+                    data={"data": query},
+                )
+                response.raise_for_status()
+                return response.json()["elements"]
+            except httpx.HTTPStatusError as exc:
+                status_code = exc.response.status_code
+                if (
+                    status_code not in RETRYABLE_STATUS_CODES
+                    or attempt == OVERPASS_MAX_ATTEMPTS
+                ):
+                    raise
+            except httpx.RequestError:
+                if attempt == OVERPASS_MAX_ATTEMPTS:
+                    raise
 
-        return response.json()["elements"]
+            delay = OVERPASS_RETRY_DELAYS[attempt - 1]
+            print(
+                f"[retry] Overpass request failed; "
+                f"retrying in {delay:.0f}s "
+                f"(attempt {attempt}/{OVERPASS_MAX_ATTEMPTS})"
+            )
+            time.sleep(delay)
+
+        raise RuntimeError("Overpass request failed after all retry attempts")
