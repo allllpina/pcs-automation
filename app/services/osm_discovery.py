@@ -1,6 +1,9 @@
+import logging
 import time
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"
@@ -80,10 +83,12 @@ def discover_bansko() -> list[dict]:
                     raise
 
             delay = OVERPASS_RETRY_DELAYS[attempt - 1]
-            print(
-                f"[retry] Overpass request failed; "
-                f"retrying in {delay:.0f}s "
-                f"(attempt {attempt}/{OVERPASS_MAX_ATTEMPTS})"
+            logger.warning(
+                "Overpass request failed; retrying",
+                extra={"event": "overpass_retry", "status": "retrying",
+                       "duration_seconds": delay,
+                       "statistics": {"attempt": attempt,
+                                      "max_attempts": OVERPASS_MAX_ATTEMPTS}},
             )
             time.sleep(delay)
 

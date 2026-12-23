@@ -1,3 +1,4 @@
+import logging
 import time
 from collections import Counter
 from datetime import UTC, datetime
@@ -21,6 +22,8 @@ from app.services.lead_qualifier import qualify_business
 from app.services.osm_discovery import discover_bansko
 from app.services.osm_normalizer import normalize_osm_element
 from app.services.website_extractor import extract_website
+
+logger = logging.getLogger(__name__)
 
 
 def run_discovery_stage() -> dict[str, int]:
@@ -100,7 +103,17 @@ def run_website_extraction_stage(force: bool = False) -> dict[str, int]:
             session.commit()
             latest_scans[business.id] = scan
 
-            print(f"[{scan.status}] {business.name} ({scan.http_status})")
+            logger.log(
+                logging.INFO if scan.status == "completed" else logging.WARNING,
+                "Website scan finished",
+                extra={
+                    "event": "website_scan_finished",
+                    "business": business.name,
+                    "status": scan.status,
+                    "http_status": scan.http_status,
+                    "error": scan.error_message,
+                },
+            )
 
     statistics["businesses_with_websites"] = len(businesses)
     return dict(statistics)
@@ -125,9 +138,14 @@ def run_qualification_stage() -> dict[str, int]:
             )
             save_qualification(session, business.id, qualification)
             statistics[qualification["status"]] += 1
-            print(
-                f"[{qualification['status']}] {business.name} "
-                f"(score: {qualification['score']})"
+            logger.info(
+                "Business qualification finished",
+                extra={
+                    "event": "business_qualified",
+                    "business": business.name,
+                    "status": qualification["status"],
+                    "statistics": {"score": qualification["score"]},
+                },
             )
 
         session.commit()
@@ -166,14 +184,21 @@ def run_ai_analysis_stage(force: bool = False) -> dict[str, int]:
         for business, scan in rows:
             latest_scans.setdefault(business.id, (business, scan))
 
-        print(f"Businesses with successful scans: {len(latest_scans)}")
-        print(f"LLM provider: {provider}")
-        print(f"LLM model: {model_name}")
+        logger.info(
+            "AI analysis stage initialized",
+            extra={
+                "event": "ai_analysis_initialized",
+                "statistics": {"businesses_with_successful_scans": len(latest_scans)},
+            },
+        )
 
         for business, scan in latest_scans.values():
             if not isinstance(scan.extracted_data, dict) or not scan.extracted_data.get("pages"):
                 statistics["skipped"] += 1
-                print(f"[skipped] {business.name}: no extracted pages")
+                logger.info(
+                    "AI analysis skipped: no extracted pages",
+                    extra={"event": "ai_analysis_skipped", "business": business.name},
+                )
                 continue
 
             existing_result = session.scalar(
@@ -186,7 +211,10 @@ def run_ai_analysis_stage(force: bool = False) -> dict[str, int]:
             )
             if existing_result is not None and not force:
                 statistics["skipped"] += 1
-                print(f"[skipped] {business.name}: already analyzed")
+                logger.info(
+                    "AI analysis skipped: existing result",
+                    extra={"event": "ai_analysis_skipped", "business": business.name},
+                )
                 continue
 
             qualification = qualify_business(business, scan)
@@ -195,7 +223,13 @@ def run_ai_analysis_stage(force: bool = False) -> dict[str, int]:
                 elapsed = time.monotonic() - last_request_started
                 wait_seconds = minimum_request_interval - elapsed
                 if wait_seconds > 0:
-                    print(f"[throttled] Waiting {wait_seconds:.1f}s for Groq TPM budget")
+                    logger.info(
+                        "Waiting for LLM rate-limit interval",
+                        extra={
+                            "event": "llm_throttled",
+                            "duration_seconds": round(wait_seconds, 2),
+                        },
+                    )
                     time.sleep(wait_seconds)
 
             last_request_started = time.monotonic()
@@ -222,7 +256,15 @@ def run_ai_analysis_stage(force: bool = False) -> dict[str, int]:
                 )
                 session.commit()
                 statistics["failed"] += 1
-                print(f"[failed] {business.name}: {error_message}")
+                logger.warning(
+                    "AI analysis failed for business",
+                    extra={
+                        "event": "ai_analysis_failed",
+                        "business": business.name,
+                        "status": "failed",
+                        "error": error_message,
+                    },
+                )
                 continue
 
             save_ai_analysis(
@@ -235,11 +277,18 @@ def run_ai_analysis_stage(force: bool = False) -> dict[str, int]:
             )
             session.commit()
             statistics["completed"] += 1
-            print(
-                f"[completed] {business.name} | "
-                f"fit={analysis.business_fit.value} | "
-                f"booking={analysis.booking_status.value} | "
-                f"confidence={analysis.confidence:.2f}"
+            logger.info(
+                "AI analysis completed for business",
+                extra={
+                    "event": "ai_analysis_completed",
+                    "business": business.name,
+                    "status": "completed",
+                    "statistics": {
+                        "business_fit": analysis.business_fit.value,
+                        "booking_status": analysis.booking_status.value,
+                        "confidence": analysis.confidence,
+                    },
+                },
             )
 
     return dict(statistics)

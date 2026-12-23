@@ -1,15 +1,36 @@
+from datetime import UTC, datetime
+
 from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import Response
 from sqlalchemy import and_, func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.core.logging_config import configure_logging
 from app.db.models import AIAnalysisResult, BusinessRecord, QualificationResult
 from app.db.session import SessionLocal, engine
+from app.services.business_exporter import export_businesses_csv
+
+configure_logging()
 
 app = FastAPI(
     title="Autonomous Lead Discovery",
     description="API for inspecting discovered businesses and their qualification results.",
     version="0.1.0",
 )
+
+
+@app.get("/businesses/export.csv", tags=["businesses"])
+def export_businesses() -> Response:
+    """Download all discovered businesses and their latest analysis as CSV."""
+    with SessionLocal() as session:
+        csv_content = export_businesses_csv(session)
+
+    filename = f"lead-discovery-{datetime.now(UTC):%Y%m%d-%H%M%S}.csv"
+    return Response(
+        content=csv_content,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @app.get("/health", tags=["system"])
@@ -28,39 +49,33 @@ def list_businesses(
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
 ) -> dict:
-    latest_qualification = (
-        select(
-            QualificationResult.business_id.label("business_id"),
-            QualificationResult.status.label("status"),
-            QualificationResult.score.label("score"),
-            QualificationResult.reasons.label("reasons"),
-            func.row_number()
-            .over(
-                partition_by=QualificationResult.business_id,
-                order_by=QualificationResult.analyzed_at.desc(),
-            )
-            .label("row_number"),
+    latest_qualification = select(
+        QualificationResult.business_id.label("business_id"),
+        QualificationResult.status.label("status"),
+        QualificationResult.score.label("score"),
+        QualificationResult.reasons.label("reasons"),
+        func.row_number()
+        .over(
+            partition_by=QualificationResult.business_id,
+            order_by=QualificationResult.analyzed_at.desc(),
         )
-        .subquery()
-    )
+        .label("row_number"),
+    ).subquery()
 
-    latest_ai_analysis = (
-        select(
-            AIAnalysisResult.business_id.label("business_id"),
-            AIAnalysisResult.status.label("status"),
-            AIAnalysisResult.provider.label("provider"),
-            AIAnalysisResult.model.label("model"),
-            AIAnalysisResult.analysis.label("analysis"),
-            AIAnalysisResult.error_message.label("error_message"),
-            func.row_number()
-            .over(
-                partition_by=AIAnalysisResult.business_id,
-                order_by=AIAnalysisResult.analyzed_at.desc(),
-            )
-            .label("row_number"),
+    latest_ai_analysis = select(
+        AIAnalysisResult.business_id.label("business_id"),
+        AIAnalysisResult.status.label("status"),
+        AIAnalysisResult.provider.label("provider"),
+        AIAnalysisResult.model.label("model"),
+        AIAnalysisResult.analysis.label("analysis"),
+        AIAnalysisResult.error_message.label("error_message"),
+        func.row_number()
+        .over(
+            partition_by=AIAnalysisResult.business_id,
+            order_by=AIAnalysisResult.analyzed_at.desc(),
         )
-        .subquery()
-    )
+        .label("row_number"),
+    ).subquery()
 
     statement = (
         select(
