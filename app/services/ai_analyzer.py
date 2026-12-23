@@ -131,10 +131,10 @@ TEXT_RELEVANCE_TERMS = (
 )
 
 
-MAX_TEXT_CHUNK_CHARS = 300
-MAX_TEXT_CHUNKS_PER_PAGE = 2
-MAX_LINKS_PER_PAGE = 5
-MAX_CONTACTS_PER_TYPE_PER_PAGE = 5
+MAX_TEXT_CHUNK_CHARS = 220
+MAX_TEXT_CHUNKS_PER_PAGE = 1
+MAX_LINKS_PER_PAGE = 3
+MAX_CONTACTS_PER_TYPE_PER_PAGE = 3
 
 
 def split_page_text(text: str) -> list[tuple[int, str]]:
@@ -326,12 +326,12 @@ def build_model_evidence_catalog(evidence_catalog: list[dict]) -> list[dict]:
         }
 
         if evidence_type == "page_text":
-            compact_item["excerpt"] = item["excerpt"][:240]
+            compact_item["excerpt"] = item["excerpt"][:180]
         elif evidence_type == "link":
             compact_item.update(
                 {
                     "url": compact_url_for_model(item["value"]),
-                    "label": (item.get("label") or "")[:100],
+                    "label": (item.get("label") or "")[:70],
                     "booking_candidate": item["booking_candidate"],
                     "contact_candidate": item["contact_candidate"],
                 }
@@ -340,7 +340,7 @@ def build_model_evidence_catalog(evidence_catalog: list[dict]) -> list[dict]:
             compact_item.update(
                 {
                     "contact_type": item["contact_type"],
-                    "value": item["value"][:160],
+                    "value": item["value"][:120],
                 }
             )
         elif evidence_type == "form":
@@ -351,11 +351,11 @@ def build_model_evidence_catalog(evidence_catalog: list[dict]) -> list[dict]:
                     "value": {
                         "action": compact_url_for_model(value.get("action")),
                         "method": value.get("method"),
-                        "fields": [str(field)[:80] for field in value["fields"][:8]],
+                        "fields": [str(field)[:60] for field in value["fields"][:5]],
                         "submit_buttons": [
-                            str(label)[:80] for label in value["submit_buttons"][:4]
+                            str(label)[:60] for label in value["submit_buttons"][:3]
                         ],
-                        "labels": [str(label)[:80] for label in value["labels"][:8]],
+                        "labels": [str(label)[:60] for label in value["labels"][:5]],
                     },
                 }
             )
@@ -560,7 +560,7 @@ def analyze_business(
         reasoning_effort="low",
         reasoning_format="hidden",
         model_kwargs={
-            "max_completion_tokens": 1800,
+            "max_completion_tokens": 1200,
         },
     )
 

@@ -1,4 +1,5 @@
 import argparse
+import time
 from collections import Counter
 
 from sqlalchemy import select
@@ -35,6 +36,8 @@ def main() -> None:
     model_name = settings.groq_model
 
     statistics = Counter()
+    last_request_started = None
+    minimum_request_interval = 45.0  # seconds; keeps usage below the 8k TPM tier
 
     with SessionLocal() as session:
         statement = (
@@ -86,6 +89,17 @@ def main() -> None:
                 continue
 
             qualification = qualify_business(business, scan)
+
+            # Groq enforces a rolling tokens-per-minute limit. Space out calls
+            # instead of immediately retrying requests that exceed the budget.
+            if last_request_started is not None:
+                elapsed = time.monotonic() - last_request_started
+                wait_seconds = minimum_request_interval - elapsed
+                if wait_seconds > 0:
+                    print(f"[throttled] Waiting {wait_seconds:.1f}s for Groq TPM budget")
+                    time.sleep(wait_seconds)
+
+            last_request_started = time.monotonic()
 
             try:
                 analysis = analyze_business(
