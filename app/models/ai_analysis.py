@@ -52,7 +52,8 @@ class EvidenceReference(BaseModel):
     evidence_type: EvidenceType
 
     excerpt: str | None = Field(default=None, max_length=500)
-    observed_value: str | None = Field(default=None, max_length=500)
+    # Backend-owned source values (especially booking URLs) must remain intact.
+    observed_value: str | None = None
     form_index: int | None = Field(default=None, ge=0)
 
 

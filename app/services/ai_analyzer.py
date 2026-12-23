@@ -1,4 +1,5 @@
 import json
+from urllib.parse import urlsplit, urlunsplit
 
 from langchain_groq import ChatGroq
 
@@ -131,9 +132,9 @@ TEXT_RELEVANCE_TERMS = (
 
 
 MAX_TEXT_CHUNK_CHARS = 300
-MAX_TEXT_CHUNKS_PER_PAGE = 4
-MAX_LINKS_PER_PAGE = 8
-MAX_CONTACTS_PER_TYPE_PER_PAGE = 10
+MAX_TEXT_CHUNKS_PER_PAGE = 2
+MAX_LINKS_PER_PAGE = 5
+MAX_CONTACTS_PER_TYPE_PER_PAGE = 5
 
 
 def split_page_text(text: str) -> list[tuple[int, str]]:
@@ -282,14 +283,86 @@ def build_evidence_catalog(extracted_data: dict) -> list[dict]:
                 "value": {
                     "action": form.get("action"),
                     "method": form.get("method"),
-                    "fields": (form.get("fields") or [])[:15],
-                    "submit_buttons": (form.get("submit_buttons") or [])[:8],
-                    "labels": (form.get("labels") or [])[:15],
+                    "fields": (form.get("fields") or [])[:8],
+                    "submit_buttons": (form.get("submit_buttons") or [])[:4],
+                    "labels": (form.get("labels") or [])[:8],
                 },
             }
         )
 
     return catalog
+
+
+def compact_url_for_model(value: str | None, max_length: int = 240) -> str | None:
+    """Remove query strings/fragments from URLs sent to the LLM.
+
+    The complete URL remains in the backend evidence catalog and is used
+    when materializing persisted evidence references.
+    """
+
+    if not value:
+        return value
+
+    try:
+        parts = urlsplit(value)
+        compact = urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+    except ValueError:
+        compact = value.split("?", 1)[0].split("#", 1)[0]
+
+    return compact[:max_length]
+
+
+def build_model_evidence_catalog(evidence_catalog: list[dict]) -> list[dict]:
+    """Return a compact view of evidence; canonical source data stays untouched."""
+
+    compact_catalog = []
+
+    for item in evidence_catalog:
+        evidence_type = item["type"]
+        compact_item = {
+            "id": item["id"],
+            "type": evidence_type,
+            "page_url": compact_url_for_model(item["page_url"]),
+        }
+
+        if evidence_type == "page_text":
+            compact_item["excerpt"] = item["excerpt"][:240]
+        elif evidence_type == "link":
+            compact_item.update(
+                {
+                    "url": compact_url_for_model(item["value"]),
+                    "label": (item.get("label") or "")[:100],
+                    "booking_candidate": item["booking_candidate"],
+                    "contact_candidate": item["contact_candidate"],
+                }
+            )
+        elif evidence_type == "contact_detail":
+            compact_item.update(
+                {
+                    "contact_type": item["contact_type"],
+                    "value": item["value"][:160],
+                }
+            )
+        elif evidence_type == "form":
+            value = item["value"]
+            compact_item.update(
+                {
+                    "form_index": item["form_index"],
+                    "value": {
+                        "action": compact_url_for_model(value.get("action")),
+                        "method": value.get("method"),
+                        "fields": [str(field)[:80] for field in value["fields"][:8]],
+                        "submit_buttons": [
+                            str(label)[:80] for label in value["submit_buttons"][:4]
+                        ],
+                        "labels": [str(label)[:80] for label in value["labels"][:8]],
+                    },
+                }
+            )
+
+        compact_catalog.append(compact_item)
+
+    return compact_catalog
 
 
 def build_analysis_payload(
@@ -321,7 +394,7 @@ def build_analysis_payload(
                 }
                 for page in extracted_data.get("pages", [])
             ],
-            "evidence_catalog": evidence_catalog,
+            "evidence_catalog": build_model_evidence_catalog(evidence_catalog),
         },
     }
 
@@ -481,24 +554,27 @@ def analyze_business(
         model=settings.groq_model,
         api_key=settings.groq_api_key.get_secret_value(),
         timeout=90,
-        max_retries=5,
+        # Do not spend a long time retrying quota-exhausted requests. The runner
+        # records the failure and can safely retry it on the next execution.
+        max_retries=1,
         reasoning_effort="low",
         reasoning_format="hidden",
         model_kwargs={
-            "max_completion_tokens": 2800,
+            "max_completion_tokens": 1800,
         },
     )
 
     structured_model = model.with_structured_output(
         AIAnalysisDraft,
-        method="json_schema",
-        strict=False,
+        method="function_calling",
     )
 
     prompt = (
         f"{SYSTEM_PROMPT}\n\n"
         "Analyze the following input and return the structured result.\n"
-        "Use only evidence IDs from evidence_catalog.\n\n"
+        "Use only evidence IDs from evidence_catalog.\n"
+        "All confidence values must be JSON numbers between 0 and 1 "
+        "(for example, 0.9), never words or spelled-out numbers.\n\n"
         f"{json.dumps(payload, ensure_ascii=False, separators=(',', ':'))}"
     )
 
