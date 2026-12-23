@@ -35,8 +35,10 @@ Rules:
    submit buttons, and surrounding page text.
 7. A general contact form is not automatically a booking form.
 8. A callback request is not an online booking system.
-9. An external booking link is a booking signal, but do not claim that
-   the external booking process was inspected.
+9. An external booking link is a booking signal, even when it points
+   to another domain or subdomain. A link marked booking_candidate=true
+   must be considered when classifying booking functionality.
+   Do not claim that the external booking process was inspected.
 10. If no booking functionality was found, use
     no_booking_signal_detected. Limit this conclusion to the supplied
     scanned material.
@@ -226,6 +228,12 @@ def build_evidence_catalog(extracted_data: dict) -> list[dict]:
             )
         )
 
+        link_labels_by_url = {
+            item["url"]: item.get("label")
+            for item in page.get("link_details", [])
+            if item.get("url")
+        }
+
         for link_index, url in enumerate(prioritized_links[:MAX_LINKS_PER_PAGE]):
             catalog.append(
                 {
@@ -233,6 +241,7 @@ def build_evidence_catalog(extracted_data: dict) -> list[dict]:
                     "type": "link",
                     "page_url": page_url,
                     "value": url,
+                    "label": link_labels_by_url.get(url),
                     "booking_candidate": url in booking_urls,
                     "contact_candidate": url in contact_urls,
                 }
@@ -330,7 +339,11 @@ def evidence_item_to_reference(item: dict) -> EvidenceReference:
 
     if evidence_type == EvidenceType.PAGE_TEXT:
         reference_data["excerpt"] = item["excerpt"]
+    elif evidence_type == EvidenceType.LINK:
+        reference_data["observed_value"] = item["value"]
 
+        if item.get("label"):
+            reference_data["excerpt"] = item["label"]
     elif evidence_type in (
         EvidenceType.LINK,
         EvidenceType.CONTACT_DETAIL,

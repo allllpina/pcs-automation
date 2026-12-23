@@ -63,7 +63,14 @@ def is_internal_url(url: str, website_url: str) -> bool:
     url_domain = get_domain(url)
     website_domain = get_domain(website_url)
 
-    return bool(url_domain and website_domain and url_domain == website_domain)
+    if not url_domain or not website_domain:
+        return False
+
+    return (
+        url_domain == website_domain
+        or url_domain.endswith(f".{website_domain}")
+        or website_domain.endswith(f".{url_domain}")
+    )
 
 
 def flatten_form_values(value) -> list[str]:
@@ -185,7 +192,10 @@ def qualify_business(business, scan) -> dict:
     generic_forms = [form for form in forms if not is_booking_form(form)]
 
     has_contact_details = bool(emails or phones)
-    has_booking_path = bool(internal_booking_urls or booking_forms)
+
+    has_booking_path = bool(
+        internal_booking_urls or external_booking_urls or booking_forms
+    )
 
     score = 25
     reasons = ["The business belongs to the target accommodation category."]
@@ -200,15 +210,22 @@ def qualify_business(business, scan) -> dict:
         reasons.append("Public email or phone contact information was found.")
 
     # Booking functionality signals.
+    # Booking functionality signals.
     if internal_booking_urls:
         score -= 15
-        reasons.append("A booking-related link on the business website was detected.")
+        reasons.append("An internal booking-related link was detected.")
+    elif external_booking_urls:
+        score -= 15
+        reasons.append(
+            "An external booking-related link was detected. "
+            "The external booking process was not inspected."
+        )
     elif booking_forms:
         score -= 15
         reasons.append("A form with likely booking-related fields was detected.")
     else:
         score += 20
-        reasons.append("No direct booking path was detected in the scanned pages.")
+        reasons.append("No booking path was detected in the scanned pages.")
 
     # A generic contact form is not proof of a booking system.
     if generic_forms:
@@ -236,12 +253,17 @@ def qualify_business(business, scan) -> dict:
         "booking_forms_detected": len(booking_forms),
         "generic_forms_detected": len(generic_forms),
         "pages_scanned": pages_scanned,
-        "direct_booking_path_detected": has_booking_path,
+        "booking_path_detected": has_booking_path,
+        "direct_booking_path_detected": bool(internal_booking_urls or booking_forms),
         "no_booking_path_detected": not has_booking_path,
         "booking_assessment": (
-            "possible_direct_booking"
-            if has_booking_path
-            else "no_direct_booking_detected"
+            "internal_booking_link_detected"
+            if internal_booking_urls
+            else "external_booking_link_detected"
+            if external_booking_urls
+            else "booking_request_detected"
+            if booking_forms
+            else "no_booking_signal_detected"
         ),
         "score_type": "heuristic_priority_score",
     }

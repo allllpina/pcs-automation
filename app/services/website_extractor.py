@@ -1,5 +1,5 @@
 import re
-from urllib.parse import urljoin, urlparse, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 import httpx
 from bs4 import BeautifulSoup
@@ -44,18 +44,103 @@ BOOKING_LABEL_KEYWORDS = {
     "online booking",
 }
 
+BOOKING_HOST_KEYWORDS = {
+    "book",
+    "booking",
+    "bookingengine",
+    "reservation",
+    "reservations",
+    "reserve",
+}
+
+BOOKING_URL_TOKENS = {
+    "book",
+    "booknow",
+    "booking",
+    "bookingengine",
+    "onlinebooking",
+    "reserve",
+    "reservation",
+    "reservations",
+    "availability",
+    "checkavailability",
+    "rezervirai",
+    "rezervatsiya",
+    "rezervatsii",
+}
+
+BOOKING_LABEL_TOKENS = {
+    "book",
+    "booking",
+    "reserve",
+    "reservation",
+    "reservations",
+    "availability",
+    "rezervirai",
+    "rezervatsiya",
+    "rezervatsii",
+    "наличност",
+}
+
+BOOKING_LABEL_PHRASES = {
+    "book now",
+    "book a room",
+    "make a reservation",
+    "check availability",
+    "reserve a room",
+    "online booking",
+    "провери наличност",
+    "проверете наличност",
+}
+
+
+def tokenize(value: str) -> set[str]:
+    """Extract Latin and Cyrillic tokens without substring matching."""
+    return set(re.findall(r"[a-z0-9]+|[а-яё]+", value.casefold()))
+
+
+def extract_link_label(anchor) -> str:
+    """Extract visible and accessible text associated with a link."""
+    candidates = [
+        anchor.get_text(" ", strip=True),
+        anchor.get("aria-label"),
+        anchor.get("title"),
+    ]
+
+    candidates.extend(image.get("alt") for image in anchor.find_all("img"))
+
+    labels = list(
+        dict.fromkeys(value.strip() for value in candidates if value and value.strip())
+    )
+
+    return " | ".join(labels)
+
 
 def is_booking_url(url: str, label: str = "") -> bool:
-    parsed = urlparse(url.lower())
+    parsed = urlsplit(url)
 
-    searchable_url = f"{parsed.path} {parsed.query}".replace("_", "-")
-    searchable_label = label.lower().strip()
+    hostname_tokens = tokenize(parsed.hostname or "")
+    url_content = unquote(f"{parsed.path} {parsed.query}").replace("_", "-")
+    url_tokens = tokenize(url_content)
 
-    url_match = any(keyword in searchable_url for keyword in BOOKING_URL_KEYWORDS)
+    normalized_label = re.sub(
+        r"\s+",
+        " ",
+        label.casefold(),
+    ).strip()
+    label_tokens = tokenize(normalized_label)
 
-    label_match = any(keyword in searchable_label for keyword in BOOKING_LABEL_KEYWORDS)
+    host_match = bool(hostname_tokens & BOOKING_HOST_KEYWORDS)
 
-    return url_match or label_match
+    url_match = bool(url_tokens & BOOKING_URL_TOKENS)
+
+    label_match = (
+        bool(label_tokens & BOOKING_LABEL_TOKENS)
+        or any(phrase in normalized_label for phrase in BOOKING_LABEL_PHRASES)
+        or any(token.startswith("резерв") for token in label_tokens)
+    )
+
+    return host_match or url_match or label_match
 
 
 def normalize_url(url: str) -> str:
@@ -87,10 +172,11 @@ def extract_page_data(
     booking_urls = set()
     contact_urls = set()
     links = set()
+    link_labels_by_url: dict[str, set[str]] = {}
 
     for anchor in soup.find_all("a", href=True):
         href = anchor["href"].strip()
-        label = anchor.get_text(" ", strip=True).lower()
+        label = extract_link_label(anchor)
 
         if href.startswith("mailto:"):
             emails.add(href[7:].split("?")[0])
@@ -103,12 +189,24 @@ def extract_page_data(
         absolute_url = urljoin(page_url, href)
         links.add(absolute_url)
 
+        if label:
+            link_labels_by_url.setdefault(absolute_url, set()).add(label)
+
         if is_booking_url(absolute_url, label):
             booking_urls.add(absolute_url)
 
-        searchable = f"{href} {label}".lower()
+        searchable = f"{href} {label}".casefold()
+
         if any(word in searchable for word in CONTACT_KEYWORDS):
             contact_urls.add(absolute_url)
+
+    link_details = [
+        {
+            "url": url,
+            "label": " | ".join(sorted(labels)),
+        }
+        for url, labels in sorted(link_labels_by_url.items())
+    ]
 
     forms = []
 
@@ -154,6 +252,7 @@ def extract_page_data(
         "booking_urls": list(booking_urls),
         "contact_urls": list(contact_urls),
         "links": list(links),
+        "link_details": link_details,
         "forms": forms,
     }
 
@@ -206,6 +305,7 @@ def extract_website(website_url: str) -> dict:
                 "http_status": response.status_code,
                 "text": homepage_data["text"],
                 "links": sorted(homepage_data["links"]),
+                "link_details": homepage_data["link_details"],
                 "booking_urls": sorted(homepage_data["booking_urls"]),
                 "contact_urls": sorted(homepage_data["contact_urls"]),
                 "emails": sorted(homepage_data["emails"]),
@@ -251,6 +351,7 @@ def extract_website(website_url: str) -> dict:
                         "http_status": page_response.status_code,
                         "text": page_data["text"],
                         "links": sorted(page_data["links"]),
+                        "link_details": page_data["link_details"],
                         "booking_urls": sorted(page_data["booking_urls"]),
                         "contact_urls": sorted(page_data["contact_urls"]),
                         "emails": sorted(page_data["emails"]),
